@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Facebouk - Dashboard</title>
+
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    padding: 20px;
+    background: #edf1f5;
+    font-family: Arial, sans-serif;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+h1 { color: #1877f2; }
+
+button {
+    padding: 11px 17px;
+    border: 0;
+    border-radius: 7px;
+    background: #1877f2;
+    color: white;
+    cursor: pointer;
+}
+
+.panel {
+    margin-top: 20px;
+    padding: 20px;
+    background: white;
+    border-radius: 12px;
+}
+
+#status { color: #555; }
+
+#map {
+    width: 100%;
+    height: 420px;
+    border-radius: 10px;
+    z-index: 1;
+}
+
+.record {
+    border: 1px solid #ddd;
+    padding: 15px;
+    margin-top: 15px;
+    border-radius: 10px;
+}
+
+.record img {
+    width: 100%;
+    max-width: 300px;
+    border-radius: 8px;
+    display: block;
+    margin: 10px 0;
+}
+
+.record button {
+    margin: 5px;
+}
+
+.delete {
+    background: #dc3545;
+}
+
+.map-button {
+    background: #198754;
+}
+
+@media(max-width:600px) {
+    body { padding: 12px; }
+    #map { height: 350px; }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>Facebouk Admin</h1>
+    <button id="logout">Déconnexion</button>
+</header>
+
+<div class="panel">
+    <h2>Tableau de bord</h2>
+    <p id="status">Vérification de votre session...</p>
+    <p>Partages enregistrés avec consentement.</p>
+</div>
+
+<div class="panel">
+    <h2>Carte des partages</h2>
+    <div id="map"></div>
+</div>
+
+<div class="panel">
+    <h2>Photos et positions</h2>
+    <div id="records">Chargement...</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+let map = null;
+let markers = [];
+
+async function checkSession() {
+    try {
+        const response = await fetch("/api/admin/check");
+
+        if (!response.ok) {
+            window.location.replace("/admin");
+            return false;
+        }
+
+        const result = await response.json();
+
+        if (!result.authenticated) {
+            window.location.replace("/admin");
+            return false;
+        }
+
+        document.getElementById("status").textContent =
+            "Bienvenue, administrateur. Vous êtes connecté.";
+
+        return true;
+
+    } catch (error) {
+        document.getElementById("status").textContent =
+            "Erreur de connexion au serveur.";
+        return false;
+    }
+}
+
+function initializeMap() {
+    map = L.map("map").setView([31.9314, -4.4244], 6);
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19
+    }).addTo(map);
+}
+
+async function loadRecords() {
+    try {
+        const response = await fetch("/api/admin/data");
+
+        if (!response.ok) {
+            throw new Error("Impossible de charger les données.");
+        }
+
+        const result = await response.json();
+        const container = document.getElementById("records");
+
+        container.innerHTML = "";
+        markers.forEach(marker => map.removeLayer(marker));
+        markers = [];
+
+        if (!result.data.length) {
+            container.textContent = "Aucun partage enregistré.";
+            return;
+        }
+
+        result.data.forEach(item => {
+
+            if (item.consent !== 1) return;
+
+            const lat = Number(item.latitude);
+            const lng = Number(item.longitude);
+
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+            const marker = L.marker([lat, lng]).addTo(map);
+
+            marker.bindPopup(
+                "Partage #" + item.id +
+                "<br>" + item.created_at
+            );
+
+            markers.push(marker);
+
+            const card = document.createElement("div");
+            card.className = "record";
+
+            const title = document.createElement("h3");
+            title.textContent = "Partage #" + item.id;
+
+            const date = document.createElement("p");
+            date.textContent = "Date : " + item.created_at;
+
+            const position = document.createElement("p");
+            position.textContent =
+                "Latitude : " + lat +
+                " | Longitude : " + lng;
+
+            const image = document.createElement("img");
+            image.src = item.image_url;
+            image.alt = "Photo partagée avec consentement";
+            image.loading = "lazy";
+
+            const showButton = document.createElement("button");
+            showButton.className = "map-button";
+            showButton.textContent = "Voir sur la carte";
+
+            showButton.addEventListener("click", () => {
+                map.setView([lat, lng], 15);
+                marker.openPopup();
+            });
+
+            const deleteButton = document.createElement("button");
+            deleteButton.className = "delete";
+            deleteButton.textContent = "Supprimer";
+
+            deleteButton.addEventListener("click", async () => {
+                if (!confirm("Supprimer cette participation ?")) return;
+
+                const deletion = await fetch(
+                    "/api/admin/data/" + item.id,
+                    { method: "DELETE" }
+                );
+
+                if (deletion.ok) {
+                    loadRecords();
+                } else {
+                    alert("Échec de la suppression.");
+                }
+            });
+
+            card.appendChild(title);
+            card.appendChild(date);
+            card.appendChild(position);
+            card.appendChild(image);
+            card.appendChild(showButton);
+            card.appendChild(deleteButton);
+
+            container.appendChild(card);
+        });
+
+        if (markers.length > 0) {
+            const group = L.featureGroup(markers);
+            map.fitBounds(group.getBounds(), { padding: [30, 30] });
+        }
+
+        setTimeout(() => map.invalidateSize(), 200);
+
+    } catch (error) {
+        document.getElementById("records").textContent =
+            "Erreur : " + error.message;
+    }
+}
+
+document.getElementById("logout").addEventListener("click", async () => {
+    await fetch("/api/logout", { method: "POST" });
+    window.location.replace("/admin");
+});
+
+async function startDashboard() {
+    const authenticated = await checkSession();
+
+    if (!authenticated) return;
+
+    initializeMap();
+    await loadRecords();
+}
+
+startDashboard();
+</script>
+
+</body>
+</html>
